@@ -12,7 +12,9 @@ IST = ZoneInfo("Asia/Kolkata")
 SENDERS = os.environ.get("TX_SENDERS", "hdfcbank icicibank").split()
 SINCE = os.environ.get("TX_SINCE", "2026/09/30")
 MAX_MESSAGES = int(os.environ.get("TX_MAX", "1000"))
-
+# Safe testing controls
+DRY_RUN = os.environ.get("TX_DRY_RUN", "true").lower() == "true"
+REPROCESS = os.environ.get("TX_REPROCESS", "false").lower() == "true"
 AMOUNT = re.compile(
     r'(?:Rs\.?|INR|\u20b9)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*(?:cr|crore|lakh|l|k)\b)',
     re.I)
