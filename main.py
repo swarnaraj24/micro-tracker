@@ -156,10 +156,18 @@ if existing and not REPROCESS:
             if not tx:
                 skipped += 1
                 continue
-            supabase.table('transactions').insert(
-                {"email_id": msg_id, "source": "email", **tx}).execute()
-            print(f"LOGGED {tx['date']} Rs {tx['amount']} {tx['type']} {tx['description']}")
-            logged += 1
+            if DRY_RUN:
+    print(
+        f"DRY RUN | {tx['date']} | Rs {tx['amount']} | "
+        f"{tx['type']} | {tx['description']} | email_id={msg_id}"
+    )
+else:
+    supabase.table('transactions').insert(
+        {"email_id": msg_id, "source": "email", **tx}
+    ).execute()
+
+    print(f"LOGGED {tx['date']} Rs {tx['amount']} {tx['type']} {tx['description']}")
+    logged += 1
         except Exception as e:
             print(f"Error on {msg_id}: {e}")
     print(f"Done. Logged {logged} new transactions, ignored {skipped} non-transaction emails.")
