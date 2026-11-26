@@ -46,16 +46,51 @@ def tx_date(ms):
     return datetime.datetime.fromtimestamp(int(ms) / 1000, IST).strftime('%Y-%m-%d')
 
 
-def describe(text):
+ddef describe(text):
+    text = re.sub(r'\s+', ' ', text or '').strip()
+
+    # ICICI transaction formats
     m = ICICI_PAYEE.search(text)
     if m:
         return m.group(1).strip().title()
+
+    # Extract merchant/payee from common bank wording first
+    m = PAYEE.search(text)
+    if m:
+        candidate = m.group(1).strip(" .,-")
+        if candidate and not VPA.fullmatch(candidate):
+            return candidate.title()
+
+    # Merchant names appearing before UPI/VPA details
+    merchant_patterns = [
+        r'\b(?:at|to)\s+([A-Za-z][A-Za-z0-9 &.\-]{2,35})\s+(?:via|using|on|ref)\b',
+        r'\b(?:merchant|payee)\s*[:\-]\s*([A-Za-z][A-Za-z0-9 &.\-]{2,40})',
+    ]
+
+    for pattern in merchant_patterns:
+        m = re.search(pattern, text, re.I)
+        if m:
+            return m.group(1).strip(" .,-").title()
+
+    # Recognize common merchants
+    known_merchants = [
+        "Swiggy", "Zomato", "Flipkart", "Amazon", "Myntra",
+        "Uber", "Ola", "BigBasket", "Blinkit", "Zepto",
+        "IRCTC", "BookMyShow", "MakeMyTrip", "Paytm",
+        "PhonePe", "Google Pay", "BESCOM", "Jio", "Airtel",
+        "Indian Oil", "Bharat Petroleum", "Hindustan Petroleum"
+    ]
+
+    low = text.lower()
+    for merchant in known_merchants:
+        if merchant.lower() in low:
+            return merchant
+
+    # Use VPA only if we couldn't identify the merchant
     m = VPA.search(text)
     if m:
         return f"UPI: {m.group(1).lower()}"
-    m = PAYEE.search(text)
-    if m:
-        return m.group(1).strip().title()
+
     return "Bank transaction"
 
 
