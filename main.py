@@ -139,7 +139,7 @@ def sync():
     svc = get_service()
     query = f"from:({' OR '.join(SENDERS)}) after:{SINCE}"
     ids = list_message_ids(svc, query)
-    print(f"Scanning {len(ids)} messages")
+    print(f"Scanning {len(ids)} messages | DRY_RUN={DRY_RUN} | REPROCESS={REPROCESS}")
     logged = skipped = 0
     for msg_id in ids:
         try:
