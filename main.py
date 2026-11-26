@@ -30,14 +30,10 @@ supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
 # ============================================================
-# GMAIL API RETRY HANDLING
+# GMAIL RETRY HANDLING
 # ============================================================
 
 def gmail_request_with_retry(request, max_retries=6):
-    """
-    Retries Gmail API calls when temporary quota, rate-limit,
-    or server errors occur.
-    """
 
     for attempt in range(max_retries + 1):
 
@@ -46,16 +42,12 @@ def gmail_request_with_retry(request, max_retries=6):
 
         except HttpError as e:
 
-            status_code = getattr(e, "status_code", None)
-
-            if status_code is None:
-                status_code = getattr(e.resp, "status", None)
+            status_code = getattr(e.resp, "status", None)
+            error_text = str(e).lower()
 
             retryable = status_code in (429, 500, 502, 503, 504)
 
-            # Gmail may return 403 for quota/rate-limit errors.
             if status_code == 403:
-                error_text = str(e).lower()
 
                 retryable = any(
                     term in error_text
@@ -106,17 +98,23 @@ def get_service():
 
 
 # ============================================================
-# MIME / EMAIL CONTENT HELPERS
+# EMAIL BODY EXTRACTION
 # ============================================================
 
 def walk(payload):
 
     parts = []
 
-    if payload.get("body", {}).get("data"):
+    mime_type = payload.get("mimeType", "")
+
+    if (
+        mime_type.startswith("text/")
+        and payload.get("body", {}).get("data")
+    ):
         parts.append(payload["body"]["data"])
 
     for part in payload.get("parts", []):
+
         parts.extend(walk(part))
 
     return parts
@@ -131,10 +129,14 @@ def decode_body(payload):
     for chunk in chunks:
 
         try:
+
             decoded.append(
                 base64.urlsafe_b64decode(
                     chunk + "=" * (-len(chunk) % 4)
-                ).decode("utf-8", errors="ignore")
+                ).decode(
+                    "utf-8",
+                    errors="ignore"
+                )
             )
 
         except Exception:
@@ -190,12 +192,12 @@ def tx_date(message):
 
 
 # ============================================================
-# TRANSACTION CLASSIFICATION
+# TRANSACTION TYPE
 # ============================================================
 
 def transaction_type(text):
 
-    text = text.lower()
+    text_lower = text.lower()
 
     credit_keywords = [
         "credited",
@@ -215,10 +217,16 @@ def transaction_type(text):
         "withdrawn",
     ]
 
-    if any(keyword in text for keyword in credit_keywords):
+    if any(
+        keyword in text_lower
+        for keyword in credit_keywords
+    ):
         return "income"
 
-    if any(keyword in text for keyword in debit_keywords):
+    if any(
+        keyword in text_lower
+        for keyword in debit_keywords
+    ):
         return "expense"
 
     return "expense"
@@ -247,9 +255,9 @@ def extract_amount(text):
 
             try:
 
-                amount = matches[0].replace(",", "")
-
-                return float(amount)
+                return float(
+                    matches[0].replace(",", "")
+                )
 
             except Exception:
                 continue
@@ -258,12 +266,16 @@ def extract_amount(text):
 
 
 # ============================================================
-# MERCHANT / DESCRIPTION DETECTION
+# MERCHANT DETECTION
 # ============================================================
 
 def describe(text):
 
     text_lower = text.lower()
+
+    # --------------------------------------------------------
+    # KNOWN MERCHANTS
+    # --------------------------------------------------------
 
     merchants = {
         "swiggy": "Swiggy",
@@ -298,14 +310,19 @@ def describe(text):
         if keyword in text_lower:
             return merchant
 
-    # ICICI-style payee extraction
-    patterns = [
-        r"(?:to|at)\s+([A-Za-z][A-Za-z0-9 &._-]{2,40})",
-        r"merchant\s*[:\-]\s*([A-Za-z][A-Za-z0-9 &._-]{2,40})",
-        r"payee\s*[:\-]\s*([A-Za-z][A-Za-z0-9 &._-]{2,40})",
+    # --------------------------------------------------------
+    # EXPLICIT MERCHANT / PAYEE FIELDS
+    # --------------------------------------------------------
+
+    explicit_patterns = [
+        r"(?:merchant\s*name|merchant|payee\s*name|payee)"
+        r"\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 &._-]{2,50})",
+
+        r"(?:paid\s+to|payment\s+to|sent\s+to)"
+        r"\s+([A-Za-z0-9][A-Za-z0-9 &._-]{2,50})",
     ]
 
-    for pattern in patterns:
+    for pattern in explicit_patterns:
 
         match = re.search(
             pattern,
@@ -318,29 +335,68 @@ def describe(text):
             candidate = match.group(1).strip()
 
             candidate = re.split(
-                r"\b(?:on|via|using|ref|reference|transaction)\b",
+                r"\b(?:on|via|using|ref|reference|transaction|"
+                r"upi|account|amount|successful|confirmed)\b",
                 candidate,
                 flags=re.IGNORECASE
             )[0].strip()
 
-            if candidate:
-                return candidate[:60]
+            candidate = candidate.strip(" .,:;-")
 
-    # VPA extraction
+            if (
+                candidate
+                and len(candidate) >= 3
+                and len(candidate) <= 50
+            ):
+                return candidate
+
+    # --------------------------------------------------------
+    # UPI ID
+    # --------------------------------------------------------
+
     vpa_match = re.search(
-        r"([A-Za-z0-9._-]+@[A-Za-z0-9.-]+)",
+        r"\b([A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]{2,})\b",
         text
     )
 
     if vpa_match:
-
         return vpa_match.group(1)
 
-    return "Support You At Every Step"
+    # --------------------------------------------------------
+    # SAFE FALLBACK
+    # --------------------------------------------------------
+
+    return "Unknown Merchant"
 
 
 # ============================================================
-# EMAIL PARSING
+# EMAIL FILTERS
+# ============================================================
+
+def should_skip(text):
+
+    skip_patterns = [
+        "otp",
+        "one time password",
+        "verification code",
+        "login alert",
+        "password reset",
+        "credit card statement",
+        "statement generated",
+        "loan offer",
+        "pre-approved",
+    ]
+
+    text_lower = text.lower()
+
+    return any(
+        pattern in text_lower
+        for pattern in skip_patterns
+    )
+
+
+# ============================================================
+# TRANSACTION PARSER
 # ============================================================
 
 def parse(message):
@@ -368,7 +424,7 @@ def parse(message):
 
     date = tx_date(message)
 
-    transaction = {
+    return {
         "email_id": message["id"],
         "amount": amount,
         "type": tx_type,
@@ -377,34 +433,6 @@ def parse(message):
         "date": date,
         "source": "Gmail",
     }
-
-    return transaction
-
-
-# ============================================================
-# EMAIL FILTERING
-# ============================================================
-
-def should_skip(text):
-
-    skip_patterns = [
-        "otp",
-        "one time password",
-        "verification code",
-        "login alert",
-        "password reset",
-        "credit card statement",
-        "statement generated",
-        "loan offer",
-        "pre-approved",
-    ]
-
-    text_lower = text.lower()
-
-    return any(
-        pattern in text_lower
-        for pattern in skip_patterns
-    )
 
 
 # ============================================================
@@ -455,7 +483,7 @@ def list_message_ids(service):
 
 
 # ============================================================
-# SUPABASE PROCESSING
+# SUPABASE SYNC
 # ============================================================
 
 def sync():
@@ -491,7 +519,7 @@ def sync():
             message = gmail_request_with_retry(request)
 
             # ------------------------------------------------
-            # SKIP NON-TRANSACTION EMAILS
+            # EXTRACT BODY
             # ------------------------------------------------
 
             body = clean_text(
@@ -505,6 +533,10 @@ def sync():
                 body = clean_text(
                     message.get("snippet", "")
                 )
+
+            # ------------------------------------------------
+            # SKIP NON-TRANSACTION EMAILS
+            # ------------------------------------------------
 
             if should_skip(body):
 
@@ -555,7 +587,7 @@ def sync():
                     skipped += 1
 
                     print(
-                        f"SKIP | EXISTING | "
+                        f"DRY RUN | EXISTING | "
                         f"{tx['date']} | Rs {tx['amount']} | "
                         f"{tx['type']} | {tx['description']} | "
                         f"email_id={msg_id}"
@@ -610,10 +642,6 @@ def sync():
 
                 continue
 
-            # Remove email_id from insert payload only if
-            # the database generates it automatically.
-            # Here email_id is retained as the deduplication key.
-
             supabase.table("transactions").insert(
                 tx
             ).execute()
@@ -666,5 +694,4 @@ def sync():
 # ============================================================
 
 if __name__ == "__main__":
-
     sync()
