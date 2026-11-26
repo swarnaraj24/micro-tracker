@@ -143,8 +143,9 @@ def sync():
     logged = skipped = 0
     for msg_id in ids:
         try:
-            if supabase.table('transactions').select('id').eq('email_id', msg_id).execute().data:
-                continue
+            existing = supabase.table('transactions').select('id').eq('email_id', msg_id).execute().data
+if existing and not REPROCESS:
+    continue
             msg = svc.users().messages().get(userId='me', id=msg_id, format='full').execute()
             headers = msg['payload'].get('headers', [])
             subject = next((h['value'] for h in headers if h['name'].lower() == 'subject'), '')
