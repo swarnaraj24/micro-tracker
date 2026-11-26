@@ -48,7 +48,7 @@ def tx_date(ms):
     return datetime.datetime.fromtimestamp(int(ms) / 1000, IST).strftime('%Y-%m-%d')
 
 
-ddef describe(text):
+def describe(text):
     text = re.sub(r'\s+', ' ', text or '').strip()
 
     # ICICI transaction formats
